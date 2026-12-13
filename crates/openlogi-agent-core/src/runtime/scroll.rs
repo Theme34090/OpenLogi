@@ -17,6 +17,7 @@
 
 mod free_spin;
 mod glide;
+mod logi_curve;
 mod reverse_lock;
 mod worker;
 
@@ -472,6 +473,9 @@ struct ScrollEngine {
     /// Smoothed main wheels under momentum scrolling, each with its device's
     /// settings, its free-spin detector and, while it glides, its glide.
     wheels: HashMap<ScrollSource, WheelState>,
+    /// Logi Options+ 1:1 per-wheel velocity/acceleration curve state (macOS).
+    #[cfg(all(target_os = "macos", not(test)))]
+    logi_wheels: HashMap<ScrollSource, logi_curve::LogiWheelCurve>,
 }
 
 /// One smoothed main wheel's momentum-scrolling state.
@@ -775,6 +779,23 @@ impl ScrollEngine {
         at: Instant,
         emit: &mut impl FnMut(ScrollFrame),
     ) {
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            let _ = momentum;
+            if notches != 0.0 && impulse.y != 0.0 {
+                let pixels = self
+                    .logi_wheels
+                    .entry(source)
+                    .or_default()
+                    .step(impulse.y, notches, at);
+                if pixels.is_finite() && pixels != 0.0 {
+                    emit(ScrollFrame::momentum(WheelDelta { x: 0.0, y: pixels }, 28.0));
+                }
+            }
+            return;
+        }
+        #[cfg(not(all(target_os = "macos", not(test))))]
+        {
         let Some(momentum) = momentum else {
             // Off for this wheel's device: it eases exactly as any other
             // wheel from this tick on.
@@ -812,6 +833,7 @@ impl ScrollEngine {
                     self.wheel_tick(&source, tick, at, momentum, emit);
                 }
             }
+        }
         }
     }
 
@@ -1132,6 +1154,8 @@ impl ScrollEngine {
         emit: &mut impl FnMut(ScrollFrame),
     ) {
         self.wheels.retain(|source, _| !cancelled(source));
+        #[cfg(all(target_os = "macos", not(test)))]
+        self.logi_wheels.retain(|source, _| !cancelled(source));
         let before = (self.active.len(), self.phased.len());
         self.active.retain(|source, _| !cancelled(source));
         self.phased.retain(|source, _| !cancelled(source));
@@ -1143,6 +1167,8 @@ impl ScrollEngine {
 
     fn cancel_all(&mut self, emit: &mut impl FnMut(ScrollFrame)) {
         self.wheels.clear();
+        #[cfg(all(target_os = "macos", not(test)))]
+        self.logi_wheels.clear();
         self.active.clear();
         self.phased.clear();
         self.output.cancel(emit);
